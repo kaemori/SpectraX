@@ -65,6 +65,8 @@ function generateTerrain(options, onUpdate) {
   });
 }
 
+globalThis.generateTerrain = generateTerrain;
+
 async function initPyodideApp() {
   const loaderTag = document.getElementById("py-loader");
   const indexURL = loaderTag.dataset.indexUrl;
