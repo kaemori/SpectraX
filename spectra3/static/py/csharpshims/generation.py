@@ -947,6 +947,7 @@ class Environment:
         self.random_choice = random.choice
         self.FastNoiseLite = FastNoiseLite
         self.pyglslfnl = pyglslfnl
+        self._yield_control_await = None
         self.WorldGeneration = world_state.run_settings
         self.totalLootRarity = None
         self.GetRunSettingFloat = world_state.run_settings.GetRunSettingFloat
@@ -1209,6 +1210,8 @@ class Environment:
                     + Vector2.right * _next_random(self, xs_range_float, -3.0, 3.0),
                 )
 
+            self._yield_control_await()
+
     def _generate_life_pods(self, amount):
         count = math.ceil(
             self.chunkWidth * self.chunkHeight * amount * self.totalLootRarity
@@ -1282,6 +1285,7 @@ class Environment:
                 else:
                     device = "aed"
                 self.utils_create(device, defibrack_pos)
+            self._yield_control_await()
 
     def _random_pod_position(self):
         half = int(self.halfWidth)
@@ -1605,6 +1609,7 @@ def try_generate_specific(
         else:
             raise KeyError(f"structure prefab {resource_path!r} is not packaged")
         placed += 1
+    env._yield_control_await()
     return placed
 
 

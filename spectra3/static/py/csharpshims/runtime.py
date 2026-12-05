@@ -192,6 +192,7 @@ async def generate_layer(
     env.totalLootRarity = settings_values["baselootdensity"] * (
         settings_values["lootmultiplier"] ** (layer + 1)
     )
+    env._yield_control_await = lambda: asyncio.run(scope["_yield_control"]())
     scope["totalLootRarity"] = env.totalLootRarity
     scope["totalTrapRarity"] = settings_values["basetrapdensity"] + (
         settings_values["trapincrease"] * layer
