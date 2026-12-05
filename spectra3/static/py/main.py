@@ -1,18 +1,18 @@
 import asyncio
+import base64
 import binascii
 import json
-from pathlib import Path
+from types import SimpleNamespace
 
-from js import HTMLButtonElement, document
+import numpy as np
+from js import HTMLButtonElement, Object, document, generateTerrain
 from pyodide.ffi import create_proxy
 from pyodide.ffi.wrappers import add_event_listener
-from pyodide.ffi import JsException
+from pyodide.ffi import JsException, to_js
 
-from csharpshims.runtime import (
-    generate_layer,
-    load_packages,
-    world_summary,
-)
+import gpu_fnl
+
+from csharpshims.runtime import generate_layer, load_packages
 from csharpshims.generation import Environment
 from csharpshims.run_settings import RunSettings, DEFAULT_PRESET
 from csharpshims.state import WorldState
@@ -20,7 +20,6 @@ from csharpshims.unity_random import splitmix64
 from csharpshims.vectors import Vector2
 from terrain_renderer import TerrainRenderer
 
-import gpu_fnl
 import time
 
 generation_console = document.getElementById("generation-console")
@@ -32,9 +31,38 @@ def consolelog(text, end="\n"):
     generation_console.scrollTop = generation_console.scrollHeight
 
 
+def world_from_worker_result(result):
+    width = int(result.width)
+    height = int(result.height)
+    return SimpleNamespace(
+        world_blocks=np.frombuffer(
+            base64.b64decode(str(result.blocks)), dtype=np.uint16
+        )
+        .reshape((width, height))
+        .copy(),
+        world_entities=json.loads(str(result.entities)),
+        debug_crosses=[],
+    )
+
+
 PACKAGE = None
+MAIN_NOISE_READY = False
 renderer = TerrainRenderer(window_size=(1200, 800), consolelog=consolelog)
 settings_json = document.getElementById("settings-json")
+
+
+async def ensure_main_noise_ready():
+    global MAIN_NOISE_READY
+    if MAIN_NOISE_READY:
+        return
+    try:
+        await gpu_fnl.noise(16, 16, 1337)
+    except JsException as error:
+        gpu_fnl._use_software = True
+        consolelog(
+            f"Warning: WebGPU is not enabled or usable. Falling back to software FastNoiseLite! ({error})"
+        )
+    MAIN_NOISE_READY = True
 
 
 async def handle_generate_start(_event):
@@ -50,16 +78,53 @@ async def handle_generate_start(_event):
     consolelog(f"Generating layer {layer+1}...")
     st = time.time()
     try:
-        world = await generate_layer(
-            PACKAGE,
-            layer,
-            seed=seed,
-            runsettings=runsettings,
-            is_merc_run=is_merc_run,
-            force_modifier=force_modifier,
-            season=season,
-            _consolelog=consolelog,
-        )
+        if document.getElementById("multiworker-generation").checked:
+            has_snapshot = False
+
+            def render_snapshot(result):
+                nonlocal has_snapshot
+                world = world_from_worker_result(result)
+                if has_snapshot:
+                    renderer.update_world(world)
+                else:
+                    renderer.set_world(world)
+                    has_snapshot = True
+
+            render_snapshot_proxy = create_proxy(render_snapshot)
+            try:
+                result = await generateTerrain(
+                    to_js(
+                        {
+                            "layer": layer,
+                            "seed": seed,
+                            "runsettings": runsettings,
+                            "is_merc_run": is_merc_run,
+                            "force_modifier": force_modifier or "",
+                            "season": season,
+                        },
+                        dict_converter=Object.fromEntries,
+                    ),
+                    render_snapshot_proxy,
+                )
+            finally:
+                render_snapshot_proxy.destroy()
+            world = world_from_worker_result(result)
+            if has_snapshot:
+                renderer.update_world(world)
+            else:
+                renderer.set_world(world)
+        else:
+            await ensure_main_noise_ready()
+            world = await generate_layer(
+                PACKAGE,
+                layer,
+                seed=seed,
+                runsettings=runsettings,
+                is_merc_run=is_merc_run,
+                force_modifier=force_modifier,
+                season=season,
+                _consolelog=consolelog,
+            )
         renderer.set_world(world)
         consolelog("Done!")
     except Exception as error:
@@ -127,16 +192,6 @@ def show_initial_structure():
 
 def setup():
     global PACKAGE
-    import asyncio
-
-    try:
-        asyncio.run(gpu_fnl.noise(16, 16, 1337))
-    except JsException as e:
-        gpu_fnl._use_software = True
-        consolelog(
-            f"Warning: WebGPU is not enabled or usable. Falling back to software FastNoiseLite! ({e})"
-        )
-
     button: HTMLButtonElement = document.getElementById("run-btn")
     button.innerText = "Generate world"
     button.disabled = False

@@ -4,6 +4,67 @@ function consolelog(text) {
   generation_console.scrollTop = generation_console.scrollHeight;
 }
 
+function generateTerrain(options, onUpdate) {
+  const terrainWorker = new Worker("./terrain_worker.js", { type: "module" });
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      terrainWorker.removeEventListener("message", handleMessage);
+      terrainWorker.removeEventListener("error", handleError);
+      terrainWorker.terminate();
+    };
+    const handleMessage = (event) => {
+      if (event.data.type === "log") {
+        consolelog(event.data.message);
+      } else if (event.data.type === "update") {
+        try {
+          onUpdate(event.data.result);
+          let acknowledged = false;
+          let timeout;
+          const acknowledge = () => {
+            if (acknowledged) {
+              return;
+            }
+            acknowledged = true;
+            clearTimeout(timeout);
+            terrainWorker.postMessage({
+              type: "ack",
+              id: event.data.id,
+            });
+          };
+          timeout = setTimeout(acknowledge, 100);
+          if (document.visibilityState === "hidden") {
+            acknowledge();
+          } else {
+            requestAnimationFrame(() => requestAnimationFrame(acknowledge));
+          }
+        } catch (error) {
+          cleanup();
+          reject(error);
+        }
+      } else if (event.data.type === "result") {
+        cleanup();
+        resolve(event.data.result);
+      } else if (event.data.type === "error") {
+        cleanup();
+        reject(new Error(event.data.message));
+      }
+    };
+    const handleError = (event) => {
+      cleanup();
+      reject(new Error(event.message));
+    };
+
+    terrainWorker.addEventListener("message", handleMessage);
+    terrainWorker.addEventListener("error", handleError);
+    try {
+      terrainWorker.postMessage({ type: "generate", options });
+    } catch (error) {
+      cleanup();
+      reject(error);
+    }
+  });
+}
+
 async function initPyodideApp() {
   const loaderTag = document.getElementById("py-loader");
   const indexURL = loaderTag.dataset.indexUrl;
@@ -104,11 +165,11 @@ async function initPyodideApp() {
     pyodide.FS.writeFile(asset.path, asset.bytes);
   }
 
-  pyodide.FS.writeFile("/home/pyodide/gpu_fnl.py", await gpuFnlRes.text());
   pyodide.FS.writeFile(
     "/home/pyodide/terrain_renderer.py",
     await terrRendRes.text(),
   );
+  pyodide.FS.writeFile("/home/pyodide/gpu_fnl.py", await gpuFnlRes.text());
 
   pyodide.FS.mkdirTree("/home/pyodide/tools");
   for (let i = 0; i < toolsFiles.length; i++) {

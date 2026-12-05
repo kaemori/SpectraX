@@ -232,17 +232,24 @@ class TerrainRenderer:
 
     def set_world(self, world):
         self._warned.clear()
+        self.search_text = ""
+        self.update_world(world)
+        self.fit_to_window()
+
+    def update_world(self, world):
         self.world = world
         self.blocks = np.asarray(world.world_blocks)
         self.entities = getattr(world, "world_entities", []) or []
         self.debug_crosses = getattr(world, "debug_crosses", []) or []
-        self.search_text = ""
         self.search_positions = np.empty((0, 2), dtype=np.intp)
         self.search_cache_id = None
         self._search_last_cursor = None
         self._search_last_target = None
         self._asset_name_cache.clear()
-        self.fit_to_window()
+        self._terrain_surface = None
+        self._terrain_state = None
+        self._terrain_offset = (0.0, 0.0)
+        self._update_cursor_block()
 
     def fit_to_window(self, _reset_zoom=True):
         if self.blocks is None:

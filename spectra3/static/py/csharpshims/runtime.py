@@ -133,10 +133,12 @@ def load_packages(terrain_path="terrgen.py", structures_path="structures.pkg"):
     }
 
 
-async def _yield_control(value=None):
+async def _yield_control(value=None, on_yield=None):
     if inspect.isawaitable(value):
         return await value
     await asyncio.sleep(0)
+    if on_yield is not None:
+        await on_yield()
     return value
 
 
@@ -151,11 +153,21 @@ async def generate_layer(
     _consolelog=print,
     season="",
     force_modifier=None,
+    _on_yield=None,
 ):
     if isinstance(layer, bool) or not isinstance(layer, int) or not 0 <= layer <= 10:
         raise ValueError(f"Layer must be an integer from 0 to 10, got {layer!r}")
     settings = RunSettings.from_preset_str(runsettings)
-    await _yield_control(None)
+    world = None
+
+    async def publish_snapshot():
+        if _on_yield is not None and world is not None:
+            await _on_yield(world)
+
+    async def yield_control(value=None):
+        return await _yield_control(value, publish_snapshot)
+
+    await yield_control(None)
     world = WorldState.create(
         biome_depth=layer,
         width=width,
@@ -167,7 +179,7 @@ async def generate_layer(
         force_merc_run=is_merc_run,
         _consolelog=_consolelog,
     )
-    await _yield_control(None)
+    await yield_control(None)
     env = Environment(world, package, season=season, force_modifier=force_modifier)
     scope = env.as_dict
     scope["iceMap"] = _resize_ice_map(package["iceMap"], width, height)
@@ -175,7 +187,7 @@ async def generate_layer(
     scope["iceMinGenCurve"] = iceMinGenCurve
     scope["_wrap_noise"] = _wrap_noise
     scope["_remap"] = _remap
-    scope["_yield_control"] = _yield_control
+    scope["_yield_control"] = yield_control
     settings_values = settings.settings
     env.totalLootRarity = settings_values["baselootdensity"] * (
         settings_values["lootmultiplier"] ** (layer + 1)
@@ -268,7 +280,7 @@ async def generate_layer(
         return result
 
     scope["WorldPlacePlayer"] = tracked_place_player
-    await _yield_control(None)
+    await yield_control(None)
     tree = ast.parse(package["source"])
     tree = _AwaitGenerationCalls().visit(tree)
     tree = ast.fix_missing_locations(tree)
@@ -276,14 +288,14 @@ async def generate_layer(
     env._packaged_world_place_entities = scope["WorldPlaceEntities"]
     scope["WorldPlaceEntities"] = env.WorldPlaceEntities
     await scope["WorldGenerateTerrain"]()
-    await _yield_control(None)
+    await yield_control(None)
     scope["WorldGenerateWorldBorders"]()
-    await _yield_control(None)
+    await yield_control(None)
     scope["WorldPlaceChip"]()
-    await _yield_control(None)
+    await yield_control(None)
     scope["WorldPlacePlayer"]()
     await scope["WorldPlaceEntities"]()
-    await _yield_control(None)
+    await yield_control(None)
     env.GenerateOres = scope["GenerateOres"]
     await env.FinishWorldGeneration()
     return world
