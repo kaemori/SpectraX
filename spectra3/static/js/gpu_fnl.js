@@ -4,6 +4,17 @@
 
     let devicePromise;
     let pipelinePromise;
+    let fastNoiseLitePromise;
+
+    async function getFastNoiseLite() {
+        if (!fastNoiseLitePromise) {
+            fastNoiseLitePromise =
+                import("https://cdn.jsdelivr.net/npm/fastnoise-lite@1.1.1/FastNoiseLite.min.js").then(
+                    (module) => module.default,
+                );
+        }
+        return fastNoiseLitePromise;
+    }
 
     function toWgslTables(source) {
         return source
@@ -16,6 +27,8 @@
     }
 
     async function getDevice() {
+        // throw new Error("WebGPU is not available in this browser."); // mock
+
         if (!navigator.gpu) {
             throw new Error("WebGPU is not available in this browser.");
         }
@@ -178,5 +191,79 @@
         }
     }
 
-    globalThis.gpuFnl = { noise };
+    async function softwareNoise(options) {
+        const FastNoiseLite = await getFastNoiseLite();
+        const {
+            width,
+            height,
+            seed,
+            type = 0,
+            freq = 0.01,
+            fractal = 0,
+            octaves = 3,
+            lacunarity = 2.0,
+            gain = 0.5,
+            weighted = 0.0,
+            pingpong = 2.0,
+            jitter = 1.0,
+            frequencyMap = null,
+        } = options;
+
+        if (
+            !Number.isInteger(width) ||
+            width <= 0 ||
+            !Number.isInteger(height) ||
+            height <= 0
+        ) {
+            throw new RangeError("width and height must be positive integers.");
+        }
+
+        const frequencyData =
+            frequencyMap === null ? null : Float32Array.from(frequencyMap);
+        if (frequencyData && frequencyData.length !== width * height) {
+            throw new RangeError(
+                "frequencyMap must contain width * height values.",
+            );
+        }
+
+        const noise = new FastNoiseLite(seed);
+        const noiseTypes = [
+            FastNoiseLite.NoiseType.OpenSimplex2,
+            FastNoiseLite.NoiseType.Perlin,
+            FastNoiseLite.NoiseType.Value,
+            FastNoiseLite.NoiseType.Cellular,
+            FastNoiseLite.NoiseType.OpenSimplex2S,
+        ];
+        const fractalTypes = [
+            FastNoiseLite.FractalType.None,
+            FastNoiseLite.FractalType.FBm,
+            FastNoiseLite.FractalType.Ridged,
+            FastNoiseLite.FractalType.PingPong,
+        ];
+        noise.SetNoiseType(noiseTypes[type]);
+        noise.SetFractalType(fractalTypes[fractal]);
+        noise.SetFractalOctaves(octaves);
+        noise.SetFractalLacunarity(lacunarity);
+        noise.SetFractalGain(gain);
+        noise.SetFractalWeightedStrength(weighted);
+        noise.SetFractalPingPongStrength(pingpong);
+        noise.SetCellularJitter(jitter);
+        if (!frequencyData) {
+            noise.SetFrequency(freq);
+        }
+
+        const result = new Float32Array(width * height);
+        for (let x = 0; x < width; x++) {
+            for (let y = 0; y < height; y++) {
+                const index = x * height + y;
+                if (frequencyData) {
+                    noise.SetFrequency(frequencyData[index]);
+                }
+                result[index] = noise.GetNoise(x, y);
+            }
+        }
+        return result;
+    }
+
+    globalThis.gpuFnl = { noise, softwareNoise };
 })();

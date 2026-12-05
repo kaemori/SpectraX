@@ -6,6 +6,8 @@ from types import SimpleNamespace
 OPENSIMPLEX2, PERLIN, VALUE, CELLULAR, OPENSIMPLEX2S = range(5)
 NONE, FBM, RIDGED, PINGPONG = range(4)
 
+_use_software = False
+
 
 async def noise(
     w,
@@ -21,7 +23,6 @@ async def noise(
     pingpong=2.0,
     jitter=1.0,
 ):
-    """Generate a (w, h) NumPy array using the browser's WebGPU device."""
     frequency_map = (
         None
         if np.isscalar(freq)
@@ -43,7 +44,10 @@ async def noise(
         "frequencyMap": frequency_map,
     }
     js_options = to_js(options, dict_converter=Object.fromEntries)
-    result = await gpuFnl.noise(js_options)
+    if _use_software:
+        result = await gpuFnl.softwareNoise(js_options)
+    else:
+        result = await gpuFnl.noise(js_options)
     return np.asarray(result.to_py(), dtype="f4").reshape((w, h))
 
 

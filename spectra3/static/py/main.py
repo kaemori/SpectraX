@@ -6,6 +6,7 @@ from pathlib import Path
 from js import HTMLButtonElement, document
 from pyodide.ffi import create_proxy
 from pyodide.ffi.wrappers import add_event_listener
+from pyodide.ffi import JsException
 
 from csharpshims.runtime import (
     generate_layer,
@@ -19,14 +20,19 @@ from csharpshims.unity_random import splitmix64
 from csharpshims.vectors import Vector2
 from terrain_renderer import TerrainRenderer
 
+import gpu_fnl
+import time
+
 generation_console = document.getElementById("generation-console")
 
 
 def consolelog(text, end="\n"):
+    print(f"Python: {text}")
     generation_console.value += str(text) + end
     generation_console.scrollTop = generation_console.scrollHeight
 
 
+PACKAGE = None
 renderer = TerrainRenderer(window_size=(1200, 800), consolelog=consolelog)
 settings_json = document.getElementById("settings-json")
 
@@ -42,10 +48,10 @@ async def handle_generate_start(_event):
 
     button.disabled = True
     consolelog(f"Generating layer {layer+1}...")
+    st = time.time()
     try:
-        package = load_packages()
         world = await generate_layer(
-            package,
+            PACKAGE,
             layer,
             seed=seed,
             runsettings=runsettings,
@@ -60,6 +66,7 @@ async def handle_generate_start(_event):
         consolelog(f"Generation failed: {error}. Check the developer console!")
         raise
     finally:
+        consolelog(f"Completion in {time.time()-st:.2f}s")
         button.disabled = False
 
 
@@ -116,15 +123,26 @@ def show_initial_structure():
     renderer.set_world(world)
     renderer.zoom = 15.26
     renderer.fit_to_window(_reset_zoom=False)
-    # consolelog("Done!")
 
 
 def setup():
+    global PACKAGE
+    import asyncio
+
+    try:
+        asyncio.run(gpu_fnl.noise(16, 16, 1337))
+    except JsException as e:
+        gpu_fnl._use_software = True
+        consolelog(
+            f"Warning: WebGPU is not enabled or usable. Falling back to software FastNoiseLite! ({e})"
+        )
+
     button: HTMLButtonElement = document.getElementById("run-btn")
     button.innerText = "Generate world"
     button.disabled = False
     button.addEventListener("click", create_proxy(handle_generate_start))
 
+    PACKAGE = load_packages()
     runsettings_input = document.getElementById("runsettings")
     add_event_listener(runsettings_input, "input", handle_runsettings_update)
     add_event_listener(settings_json, "input", handle_json_update)

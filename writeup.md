@@ -19,7 +19,7 @@
 
 Layer: the layer to generate. Layer 1 is Gravel lands, 2 is Deeper gravel lands, 3 puts you in Dried Desert. 10 puts you in Where We Must Reach.
 
-Force Merc: The game has chip sites (usually 1 per layer, but some layers do not have them), where you must collect all of these chips in a Mercenary ending run. If you are doing a Mercenary run (i.e. by picking up a Nan-tech scanner in layer 1), the game garauntees the spawn of the chip on all applicable layers. otherwise, the game still spawns these structures 25% of the time.
+Force Merc: The game has chip sites (usually 1 per layer, but some layers do not have them), where you must collect all of these chips in a Mercenary ending run. If you are doing a Mercenary run (i.e. by picking up a Nano-tech scanner in layer 1), the game garauntees the spawn of the chip on all applicable layers. otherwise, the game still spawns these structures 25% of the time.
 
 Force Modifier: The game randomly rolls for a modifier on the end of world generation. Most of these are gameplay modifiers, and do not affect worldgen at all. However, Flooded, Dry, Infested, Ionized, and Rich all add things to worldgen.
 
