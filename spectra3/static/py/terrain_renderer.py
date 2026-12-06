@@ -114,10 +114,8 @@ class TerrainRenderer:
             for liquid_id, image in self.liquid_atlas.items()
         }
         self.entity_images = self._load_entity_images()
-        # LRU cache of rendered entity sprites (scaled/flipped/tinted/rotated).
         self.icon_cache = OrderedDict()
-        # Per-entity memoization of the (raw assetpath -> lowercased stem) computation,
-        # keyed by id(entity) so we don't re-run Path(...).stem every frame.
+
         self._asset_name_cache = {}
         self.allow_interact = True
 
@@ -125,8 +123,6 @@ class TerrainRenderer:
         self._terrain_state = None
         self._terrain_offset = (0.0, 0.0)
 
-        # FPS tracking: last_fps reflects the duration of the most recently
-        # completed frame (updated once per iteration of run()).
         self.last_fps = 0.0
 
     def _warn_once(self, key, message):
@@ -442,8 +438,6 @@ class TerrainRenderer:
         else:
             pixels = self.color_lut[np.minimum(ids, len(self.color_lut) - 1)].copy()
 
-        # Fast path: skip all fluid-related work entirely when this rect has no
-        # fluid blocks in it (the common case while scrolling over dry land).
         has_fluid = bool(np.any(ids >= 43))
         if has_fluid:
             pixels[ids >= 43] = FLUID_COLOR
@@ -608,9 +602,6 @@ class TerrainRenderer:
         visible_bottom = self.offset_y - half_h - margin
         visible_top = self.offset_y + screen_height / self.zoom - half_h + margin
 
-        # Parse each entity exactly once: cull by raw world position here, and
-        # keep the already-parsed data for the draw pass below instead of
-        # re-extracting it a second time.
         visible = []
         for entity in self.entities:
             data = self._parse_entity(entity)
@@ -661,7 +652,6 @@ class TerrainRenderer:
             )
             sprite = self.icon_cache.get(cache_key)
             if sprite is not None:
-                # LRU touch: move this entry to the "recently used" end.
                 self.icon_cache.move_to_end(cache_key)
             else:
                 sprite = pygame.transform.scale(image, (width, height))
@@ -677,9 +667,6 @@ class TerrainRenderer:
                 if rotation:
                     sprite = pygame.transform.rotate(sprite, rotation)
                 if len(self.icon_cache) >= ICON_CACHE_LIMIT:
-                    # Evict only the single least-recently-used entry instead
-                    # of wiping the whole cache (avoids a periodic stutter
-                    # where every on-screen sprite has to be rebuilt at once).
                     self.icon_cache.popitem(last=False)
                 self.icon_cache[cache_key] = sprite
             x = round((world_x - self.offset_x) * self.zoom)
@@ -796,8 +783,6 @@ class TerrainRenderer:
             self._search_last_cursor = self.cursor_block
             self._search_last_target = None
             return None
-        # Skip the O(n) distance recomputation when the cursor block hasn't
-        # moved since the last call (common while the mouse is still).
         if self.cursor_block == self._search_last_cursor:
             return self._search_last_target
         distance = ((self.search_positions - np.asarray(self.cursor_block)) ** 2).sum(
