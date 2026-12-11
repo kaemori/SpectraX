@@ -452,8 +452,7 @@
     "shuttleelevator",
     "sickle",
     "sidestabber",
-    "sidestabberspike",
-    "sidestabberspikehit",
+    "sidestabberflip",
     "skullcrusher",
     "sledgehammer",
     "sleepingbag",
@@ -572,5 +571,17 @@
     "oil",
     "redsludge",
     "sap"
+  ],
+  "backgrounds": [
+    "crimsonback",
+    "fungalBackground",
+    "grassBackground",
+    "iceBackground",
+    "rockBackground",
+    "sandBackground",
+    "soilBackground",
+    "ventsBackground",
+    "wastelandBackground",
+    "wwmrBackground"
   ]
 }

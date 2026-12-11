@@ -2,7 +2,7 @@ import argparse
 import json
 from pathlib import Path
 
-ASSET_CATEGORIES = ("blocks", "entities", "liquids")
+ASSET_CATEGORIES = ("blocks", "entities", "liquids", "backgrounds")
 
 
 def regenerate_manifest(asset_root):

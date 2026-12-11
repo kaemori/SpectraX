@@ -66,6 +66,20 @@ BLOCK_ID_TO_BLOCK = {
     41: "mush",
     42: "indestructiblealloy",
 }
+BACKGROUND_DARKEN = int(255 * 0.5)
+BACKGROUND_TILES = [
+    "rockBackground",
+    "soilBackground",
+    "sandBackground",
+    "wastelandBackground",
+    "grassBackground",
+    "iceBackground",
+    "fungalBackground",
+    "rockBackground",
+    "ventsBackground",
+    "wwmrBackground",
+    "crimsonback",
+]
 FLUID_ALPHA = 90
 STATUS_BACKGROUND = (20, 20, 30)
 TILE_SIZE = 8
@@ -87,6 +101,7 @@ class TerrainRenderer:
         self._entities_below = True
         self._force_draw_detail = False
         self._show_ui = True
+        self._do_draw_background = True
         self.font = pygame.font.Font(None, 18)
         self.world = None
         self.blocks = None
@@ -109,6 +124,7 @@ class TerrainRenderer:
         self.running = True
         self.blockinfo, self.tile_atlas, self.color_lut = self._load_assets()
         self.liquid_atlas = self._load_liquid_images()
+        self.background_atlas = self._load_background_tiles()
         self.liquid_colors = {
             liquid_id: image.mean(axis=(0, 1)).astype(np.uint8)
             for liquid_id, image in self.liquid_atlas.items()
@@ -166,6 +182,28 @@ class TerrainRenderer:
             image = pygame.transform.smoothscale(image, (TILE_SIZE, TILE_SIZE))
             liquid_atlas[liquid_id] = pygame.surfarray.array3d(image)
         return liquid_atlas
+
+    def _load_background_tiles(self):
+        tiles = {}
+        for name in set(BACKGROUND_TILES):
+            image_path = ASSET_ROOT / "backgrounds" / f"{name}.png"
+            if not image_path.exists():
+                self._warn_once(
+                    ("no-bg", name), f"<renderer> missing background {image_path}"
+                )
+                continue
+            image = pygame.image.load(str(image_path)).convert_alpha()
+            image = self._tile_crop(image)
+            image = pygame.transform.smoothscale(image, (TILE_SIZE, TILE_SIZE))
+            tile = pygame.Surface((TILE_SIZE, TILE_SIZE), pygame.SRCALPHA)
+            tile.fill((*BACKGROUND, 255))
+            tile.blit(image, (0, 0))
+            tile.fill(
+                (BACKGROUND_DARKEN, BACKGROUND_DARKEN, BACKGROUND_DARKEN),
+                special_flags=pygame.BLEND_RGB_MULT,
+            )
+            tiles[name] = pygame.surfarray.array3d(tile)
+        return tiles
 
     @staticmethod
     def _fallback_tile(block_id):
@@ -295,6 +333,8 @@ class TerrainRenderer:
             self.fit_to_window()
         elif event.key == pygame.K_q:
             self._force_draw_detail = not self._force_draw_detail
+        elif event.key == pygame.K_z:
+            self._do_draw_background = not self._do_draw_background
         elif event.key == pygame.K_e:
             self._entities_below = not self._entities_below
         elif event.key == pygame.K_t:
@@ -348,6 +388,7 @@ class TerrainRenderer:
             return
 
         screen_width, screen_height = self.screen.get_size()
+        self._draw_layer_background(screen_width, screen_height)
         self._update_terrain_surface(screen_width, screen_height)
 
         if self._entities_below:
@@ -362,6 +403,47 @@ class TerrainRenderer:
             self._draw_status(self._status_text())
         self._draw_fps()
         pygame.display.flip()
+
+    def _draw_layer_background(self, screen_width, screen_height):
+        if not self._do_draw_background or self.blocks is None:
+            return
+        tile = self.background_atlas[BACKGROUND_TILES[self.world.biome_depth]]
+
+        world_width, world_height = self.blocks.shape
+        cols = np.arange(screen_width)
+        rows = np.arange(screen_height)
+        world_x_float = self.offset_x + cols / self.zoom
+        world_y_float = self.offset_y + (screen_height - 1 - rows) / self.zoom
+
+        in_x = np.flatnonzero((world_x_float >= 0) & (world_x_float < world_width))
+        in_y = np.flatnonzero((world_y_float >= 0) & (world_y_float < world_height))
+        if not len(in_x) or not len(in_y):
+            return
+        c0, c1 = in_x[0], in_x[-1] + 1
+        r0, r1 = in_y[0], in_y[-1] + 1
+
+        detail_mode = self._force_draw_detail or self.zoom >= DETAIL_THRESHOLD
+        if not detail_mode:
+            color = tile.mean(axis=(0, 1)).astype(np.uint8)
+            self.screen.fill(tuple(int(c) for c in color), (c0, r0, c1 - c0, r1 - r0))
+            return
+
+        fx = world_x_float[c0:c1]
+        fy = world_y_float[r0:r1]
+        tile_x = np.minimum(
+            ((fx - np.floor(fx)) * TILE_SIZE).astype(np.intp), TILE_SIZE - 1
+        )
+        tile_y = (
+            TILE_SIZE
+            - 1
+            - np.minimum(
+                ((fy - np.floor(fy)) * TILE_SIZE).astype(np.intp), TILE_SIZE - 1
+            )
+        )
+        pixels = tile[tile_x[:, None], tile_y[None, :]]
+
+        sub = self.screen.subsurface((c0, r0, c1 - c0, r1 - r0))
+        pygame.surfarray.blit_array(sub, pixels)
 
     def _update_terrain_surface(self, screen_width, screen_height):
         detail_mode = self._force_draw_detail or self.zoom >= DETAIL_THRESHOLD
@@ -492,12 +574,6 @@ class TerrainRenderer:
         del sub_alpha
 
     def _parse_entity(self, entity):
-        """Extract everything the renderer needs from one entity in a single pass.
-
-        This replaces the old pair of `_entity_position` / `_entity_data` calls,
-        which each re-parsed the same assetpath/position/transform fields. Returns
-        None if the entity should not be drawn.
-        """
         if isinstance(entity, dict):
             asset = entity.get("assetpath") or entity.get("id") or entity.get("name")
             transform = entity.get("transform", {})
@@ -882,5 +958,5 @@ class TerrainRenderer:
             if dt > 0:
                 self.last_fps = 1.0 / dt
 
-            await asyncio.sleep(1 / 60)
+            await asyncio.sleep(1 / 30)
         pygame.quit()

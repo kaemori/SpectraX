@@ -31,10 +31,11 @@ def consolelog(text, end="\n"):
     generation_console.scrollTop = generation_console.scrollHeight
 
 
-def world_from_worker_result(result):
+def world_from_worker_result(layer, result):
     width = int(result.width)
     height = int(result.height)
     return SimpleNamespace(
+        biome_depth=layer,
         world_blocks=np.frombuffer(
             base64.b64decode(str(result.blocks)), dtype=np.uint16
         )
@@ -83,7 +84,7 @@ async def handle_generate_start(_event):
 
             def render_snapshot(result):
                 nonlocal has_snapshot
-                world = world_from_worker_result(result)
+                world = world_from_worker_result(layer, result)
                 if has_snapshot:
                     renderer.update_world(world)
                 else:
@@ -108,7 +109,7 @@ async def handle_generate_start(_event):
                 )
             finally:
                 render_snapshot_proxy.destroy()
-            world = world_from_worker_result(result)
+            world = world_from_worker_result(layer, result)
             if has_snapshot:
                 renderer.update_world(world)
             else:
@@ -169,7 +170,7 @@ def handle_json_update(event):
 def show_initial_structure():
     width, height = 176, 200
     world = WorldState.create(
-        biome_depth=0,
+        biome_depth=4,
         width=width,
         height=height,
         chunk_width=width // 16,
