@@ -1,0 +1,31 @@
+this tool has some known limitations.
+in casu, buildingentities can spawn on other solid buildingentities, the most prevalent case being traps/plants spawning on dropcapsules. stuff like trap stacks also happen, where turrets can spawn attached to barbed fences, landmines on cacti, yada yada. this does not happen here, due to implementation differences.
+i cannot make grabberplants and grabbermushroom have it's organic tentacle curls. the curls come from unity shenanigans, and im too lazy to implement my own IK solver. therefore i will not be rendering them. at all.
+traders currently cannot generate trade item lists. mainly due to my lack of willpower.
+
+inaccuracies to the main game,
+in vanilla, blocks have a little fuzz on the outside. i removed them in favour of visual clarity, though it does make the terrain look a bit more rigid and unnatural
+liquids in the game are made with shaders. this, being a faithful recreation to the game IN A BROWSER!! makes it difficult. therefore i just use a sort of transparent tile and call it a day.
+
+orson has claimed that "buildings dont spawn ontop [sic] of each other", though i dont know what that means. they do clip into each other in game... not sure how i'd "fix" this non-issue
+
+
+this tool will be adjusted as long as i have motivation for it. this includes fixing up some of the earlier limitations.
+
+why is it so slow?
+...
+you're looking at a BEST-EFFORT REIMPLEMENTATION of a GAME, working in a BROWSER OF ALL THINGS.
+a BROWSER.
+and also the backend is python lol uhh might switch to golang soon. but like. kinda lazy lol
+
+
+...is this ai?
+...
+yes. 100% ai. fully ai.
+
+
+
+
+
+made entirely with Autistic Individual.
+(if you dont get the joke, the project is fully coded by hand.)
