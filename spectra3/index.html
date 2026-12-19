@@ -3,25 +3,48 @@
     <head>
         <meta
             name="description"
-            content="A browser-based terrain generator/previewer for Casualties: Unknown"
-        />
-        <meta name="author" content="kaemori" />
+            content="A browser-based terrain generator/previewer for Casualties: Unknown" />
+        <meta
+            name="author"
+            content="kaemori" />
         <meta charset="UTF-8" />
 
-        <meta name="twitter:card" content="summary_large_image" />
-        <meta property="og:title" content="Spectra 3" />
+        <meta
+            name="twitter:card"
+            content="summary_large_image" />
+        <meta
+            property="og:title"
+            content="Spectra 3" />
         <meta
             property="og:description"
-            content="A browser-based terrain generator/previewer for Casualties: Unknown"
-        />
+            content="A browser-based terrain generator/previewer for Casualties: Unknown" />
         <meta
             property="og:image"
-            content="https://spectra.sillyy.gay/static/madewith/cardraw.png"
-        />
-        <meta property="og:url" content="https://spectra.sillyy.gay/" />
-        <meta property="og:type" content="website" />
+            content="https://spectra.sillyy.gay/static/madewith/cardraw.png" />
+        <meta
+            property="og:url"
+            content="https://spectra.sillyy.gay/" />
+        <meta
+            property="og:type"
+            content="website" />
 
         <title>Spectra 3</title>
+
+        <!-- no mobile -->
+        <script>
+            (function () {
+                const isMobileUA = navigator.userAgentData?.mobile ?? /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+                const isMobileCSS = window.matchMedia("(pointer: coarse) and (hover: none)").matches;
+                if (isMobileUA || isMobileCSS) {
+                    document.open();
+                    document.write("<p>mobile is not supported</p>");
+                    document.close();
+                    window.stop();
+                    throw new Error("mobile not supported!");
+                }
+            })();
+        </script>
+
         <style>
             .inline-icon {
                 height: 1.5lh;
@@ -111,17 +134,16 @@
                 }
             }
         </style>
-        <link rel="icon" type="image/png" href="./static/favicon.png" />
+        <link
+            rel="icon"
+            type="image/png"
+            href="./static/favicon.png" />
         <script>
             (() => {
-                const editableSelector =
-                    "input, textarea, select, [contenteditable='true']";
+                const editableSelector = "input, textarea, select, [contenteditable='true']";
                 for (const eventName of ["keydown", "keypress", "keyup"]) {
                     document.addEventListener(eventName, (event) => {
-                        if (
-                            event.target instanceof Element &&
-                            event.target.closest(editableSelector)
-                        ) {
+                        if (event.target instanceof Element && event.target.closest(editableSelector) && event.key !== "Shift") {
                             event.stopImmediatePropagation();
                         }
                     });
@@ -137,9 +159,7 @@
                     document.getElementById("settings-json").value = "";
                     const runsettings = document.getElementById("runsettings");
                     runsettings.value = runsettings.defaultValue.trim();
-                    runsettings.dispatchEvent(
-                        new Event("input", { bubbles: true }),
-                    );
+                    runsettings.dispatchEvent(new Event("input", { bubbles: true }));
 
                     // const generationConsole =
                     //   document.getElementById("generation-console");
@@ -153,76 +173,115 @@
     </head>
     <body>
         <div class="command">
-            <label for="layer-select">Layer:</label>
-            <select id="layer-select" autocomplete="off">
-                <option value="0" selected>1</option>
-                <option value="1">2</option>
-                <option value="2">3</option>
-                <option value="3">4</option>
-                <option value="4">5</option>
-                <option value="5">6</option>
-                <option value="6">7</option>
-                <option value="7">8</option>
-                <option value="8">9</option>
-                <option value="9">10</option>
-                <option value="10">11</option>
-            </select>
+            <div id="layer-mode">
+                <label for="layer-select">Layer:</label>
+                <select
+                    id="layer-select"
+                    autocomplete="off">
+                    <option>loading...</option>
+                </select>
 
-            <label for="force-merc">Force Merc:</label>
-            <input type="checkbox" id="force-merc" checked autocomplete="off" />
+                <label for="force-merc">Force Merc:</label>
+                <input
+                    type="checkbox"
+                    id="force-merc"
+                    checked
+                    autocomplete="off" />
 
-            <label for="force-modifier">Force Modifier:</label>
-            <select id="force-modifier" autocomplete="off">
-                <option value="" selected>Random</option>
-                <option>Flooded</option>
-                <option>Dry</option>
-                <option>Infested</option>
-                <option>Ionized</option>
-                <option>Rich</option>
-            </select>
+                <label for="force-modifier">Force Modifier:</label>
+                <select
+                    id="force-modifier"
+                    autocomplete="off">
+                    <option
+                        value=""
+                        selected>
+                        Random
+                    </option>
+                    <option>Flooded</option>
+                    <option>Dry</option>
+                    <option>Infested</option>
+                    <option>Ionized</option>
+                    <option>Rich</option>
+                </select>
 
-            <label for="season-select">Use Season:</label>
-            <select id="season-select" autocomplete="off">
-                <option value="" selected>None</option>
-                <option value="holidays">Holiday</option>
-                <option value="halloween">Halloween</option>
-            </select>
+                <label for="season-select">Use Season:</label>
+                <select
+                    id="season-select"
+                    autocomplete="off">
+                    <option
+                        value=""
+                        selected>
+                        None
+                    </option>
+                    <option value="holidays">Holiday</option>
+                    <option value="halloween">Halloween</option>
+                </select>
+
+                <label
+                    for="multiworker-generation"
+                    title="Offloads generation from the page, but may take up to 2x longer">
+                    Multiworker generation:
+                </label>
+                <input
+                    type="checkbox"
+                    id="multiworker-generation"
+                    checked
+                    autocomplete="off"
+                    title="Offloads generation from the page, but may take up to 2x longer" />
+            </div>
+
+            <div
+                id="structure-mode"
+                hidden>
+                <label for="structure-select">Structures:</label>
+                <select
+                    id="structure-select"
+                    autocomplete="off">
+                    <option>loading...</option>
+                </select>
+
+                <label for="block-chance">Block Chance (%):</label>
+                <input
+                    type="text"
+                    id="block-chance"
+                    placeholder="100"
+                    autocomplete="off" />
+            </div>
+
+            <button
+                id="mode-toggler"
+                type="button">
+                Structure
+            </button>
 
             <label for="seed">Seed:</label>
             <input
                 type="text"
                 id="seed"
                 placeholder="FF0048"
-                autocomplete="off"
-            />
+                autocomplete="off" />
 
-            <label
-                for="multiworker-generation"
-                title="Offloads generation from the page, but may take up to 2x longer"
-            >
-                Multiworker generation:
-            </label>
-            <input
-                type="checkbox"
-                id="multiworker-generation"
-                checked
-                autocomplete="off"
-                title="Offloads generation from the page, but may take up to 2x longer"
-            />
-
-            <button id="run-btn" type="button" disabled>Loading...</button>
+            <button
+                id="run-btn"
+                type="button"
+                disabled>
+                Loading...
+            </button>
         </div>
 
         <div class="workspace">
-            <canvas id="canvas" width="1200" height="800" tabindex="0"></canvas>
+            <canvas
+                id="canvas"
+                width="1200"
+                height="800"
+                tabindex="0"></canvas>
 
             <section class="json-editor">
                 <label for="settings-json">Worldgen settings (JSON):</label>
                 <textarea
                     id="settings-json"
                     spellcheck="false"
-                    autocomplete="off"
-                ></textarea>
+                    autocomplete="off"></textarea>
 
                 <section class="preset-editor">
                     <label for="runsettings">Run settings preset:</label>
@@ -230,8 +289,7 @@
                         type="text"
                         id="runsettings"
                         placeholder="H4sIAAAAAAAAC..."
-                        autocomplete="off"
-                    ></textarea>
+                        autocomplete="off"></textarea>
                 </section>
 
                 <section class="generation-console-area">
@@ -241,8 +299,7 @@
                         id="generation-console"
                         rows="10"
                         spellcheck="false"
-                        aria-label="Generation console"
-                    ></textarea>
+                        aria-label="Generation console"></textarea>
                 </section>
             </section>
         </div>
@@ -250,49 +307,46 @@
         <div class="tooltip">
             <pre>
 r to reset view, f to find block (type in id), g to highlight all such blocks, z to toggle background
-q to force detailed drawing, e to toggle entity layering, t to toggle on/off UI</pre>
+q to force detailed drawing, e to toggle entity layering, t to toggle on/off UI
+1 to show foreground <i>only</i>, 2 to show foreground and background, 3 to show background <i>only</i>
+<i>[</i> and <i>]</i> to downscale and upscale respectively (1.0-5.0), <i>=</i> to toggle between bilinear and nearest-neighbour upscaling.</pre
+            >
             <pre>
 Only the following run settings will be parsed:
-        baselootdensity, lootmultiplier, basetrapdensity, trapincrease, traderchance, traderitemamount, traderrepoffset, layermodifierchance, oreamount</pre>
+    baselootdensity, lootmultiplier, basetrapdensity, trapincrease, traderchance, traderitemamount,
+    traderrepoffset, layermodifierchance, oreamount</pre
+            >
             <pre>
 If you are hunting for the chip, consider searching for the mantle block (id 39), then toggle entity layering.
-The chip usually spawns inside surrounding blocks for reasons that's not my fault.</pre>
+The chip usually spawns inside surrounding blocks for reasons that's not my fault.</pre
+            >
             <pre>
 known limitation:
         in casu, buildingentities can spawn on other solid buildingentities, the most prevalent case being traps/plants spawning on dropcapsules. this does not happen here, due to implementation differences
         i cannot make grabberplants and grabbermushroom have it's organic tentacle curls. therefore i will not be rendering them.
-        traders currently cannot generate trade item lists. mainly due to my lack of willpower.</pre>
-            <pre>
-Based off Casualties: Unknown, game by Orsoniks. Special thanks to Jimmyking for the assets, Comradefoxx for the support.</pre>
+        traders currently cannot generate trade item lists. mainly due to my lack of willpower.</pre
+            >
+            <pre>Based off Casualties: Unknown, game by Orsoniks. Special thanks to Jimmyking for the assets, Comradefoxx for the support.</pre>
 
             <p>
                 Made with
                 <img
                     src="./static/madewith/stander.png"
                     alt="last stand moodle"
-                    class="inline-icon moodle"
-                />
+                    class="inline-icon moodle" />
                 <img
                     src="./static/madewith/brainer.png"
                     alt="cognitive impairment moodle"
-                    class="inline-icon moodle"
-                />
+                    class="inline-icon moodle" />
                 <img
                     src="./static/madewith/painer.png"
                     alt="pain moodle"
-                    class="inline-icon moodle"
-                />
+                    class="inline-icon moodle" />
                 by Kaemori
             </p>
 
-            <a
-                href="mailto:furry@sillyy.gay?subject=Spectra%203%20Bug%20Report&body=Hi!%20I'm%20xxx%20(discord%20username%20would%20help%20with%20further%20communications.%20if%20not%20provided%2C%20i'll%20follow%20up%20with%20an%20email)%2C%20I%20have%20some%20feedback%20regarding%20Spectra%203."
-                >bug reports</a
-            >
-        </br>
-            <a href="static/explainer/explainer.txt"
-                >"why is this terrible for wiki use" "what the future of this tool" "WHY DOES THIS RUN SO SLOWLY!!?!" "...is this ai"</a
-            >
+            <a href="mailto:furry@sillyy.gay?subject=Spectra%203%20Bug%20Report&body=Hi!%20I'm%20xxx%20(discord%20username%20would%20help%20with%20further%20communications.%20if%20not%20provided%2C%20i'll%20follow%20up%20with%20an%20email)%2C%20I%20have%20some%20feedback%20regarding%20Spectra%203.">bug reports</a>
+            <a href="static/explainer/explainer.txt">"why is this terrible for wiki use" "what the future of this tool" "WHY DOES THIS RUN SO SLOWLY!!?!" "...is this ai"</a>
         </div>
 
         <script
@@ -301,7 +355,6 @@ Based off Casualties: Unknown, game by Orsoniks. Special thanks to Jimmyking for
             data-index-url="./static/pyodide/"
             data-entry-script="./static/py/main.py"
             data-terrgen-url="./static/py/terrgen.py"
-            defer
-        ></script>
+            defer></script>
     </body>
 </html>

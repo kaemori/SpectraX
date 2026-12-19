@@ -1,10 +1,12 @@
+var pyodide_debug = null;
+
 const generation_console = document.getElementById("generation-console");
 function consolelog(text) {
     generation_console.value += text + "\n";
     generation_console.scrollTop = generation_console.scrollHeight;
 }
 
-function generateTerrain(options, onUpdate) {
+function JSgenerateTerrain(options, onUpdate) {
     const terrainWorker = new Worker("./terrain_worker.js", { type: "module" });
     return new Promise((resolve, reject) => {
         const cleanup = () => {
@@ -67,7 +69,7 @@ function generateTerrain(options, onUpdate) {
     });
 }
 
-globalThis.generateTerrain = generateTerrain;
+globalThis.JSgenerateTerrain = JSgenerateTerrain;
 
 async function initPyodideApp() {
     const loaderTag = document.getElementById("py-loader");
@@ -116,6 +118,7 @@ async function initPyodideApp() {
             shimFiles.map((file) => fetch(`./static/py/csharpshims/${file}`)),
         ),
     ]);
+    globalThis.pyodide_debug = pyodide;
 
     for (const [name, response] of [
         ["terrain renderer", terrRendRes],

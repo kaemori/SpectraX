@@ -142,7 +142,7 @@ async def _yield_control(value=None, on_yield=None):
     return value
 
 
-async def generate_layer(
+async def _generate_layer_singlethread(
     package,
     layer,
     width=1024,

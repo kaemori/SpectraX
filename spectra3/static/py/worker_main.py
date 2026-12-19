@@ -4,9 +4,8 @@ import json
 import numpy as np
 from js import publishWorldUpdate
 
-from csharpshims.runtime import generate_layer, load_packages
+from csharpshims.runtime import _generate_layer_singlethread, load_packages
 from csharpshims.state import WorldEntity
-
 
 PACKAGE = load_packages()
 
@@ -32,7 +31,7 @@ async def publish_world_snapshot(world):
 
 async def generate_world(options_json):
     options = json.loads(options_json)
-    world = await generate_layer(
+    world = await _generate_layer_singlethread(
         PACKAGE,
         int(options["layer"]),
         seed=options["seed"],

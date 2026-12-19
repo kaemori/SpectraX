@@ -175,10 +175,8 @@ def get_id_color_mapping(block_info):
 def get_id_image_mapping(block_info, alpha_pixel_blend_to=(20, 20, 35)):
     from PIL import Image
 
-    air_img = Image.new("RGB", (8, 8), (20, 20, 35))
+    air_img = Image.new("RGBA", (8, 8), alpha_pixel_blend_to + (255,))
     id_color_mapping = {"air": air_img}
-
-    bg = Image.new("RGBA", (8, 8), alpha_pixel_blend_to + (255,))
 
     def find_clearest_8x8(img):
         w, h = img.size
@@ -189,7 +187,6 @@ def get_id_image_mapping(block_info, alpha_pixel_blend_to=(20, 20, 35)):
         best_box = (0, 0, 8, 8)
         best_transparent_count = None
 
-        # topright to bottomleft
         perfect_boxes = []
         for top in range(h - 8 + 1):
             for left in range(w - 8, -1, -1):
@@ -209,7 +206,6 @@ def get_id_image_mapping(block_info, alpha_pixel_blend_to=(20, 20, 35)):
         if len(perfect_boxes) == 0:
             return best_box
         else:
-            # give the perfect box closest to the center
             center_pbox = [
                 (x1, y1, x2, y2)
                 for x1, y1, x2, y2 in perfect_boxes
@@ -218,7 +214,7 @@ def get_id_image_mapping(block_info, alpha_pixel_blend_to=(20, 20, 35)):
             if len(center_pbox) != 0:
                 return center_pbox[0]
             else:
-                perfect_boxes[0]
+                return perfect_boxes[0]
 
     for block_id, block_name in block_info.items():
         if block_name in id_color_mapping:
@@ -232,9 +228,7 @@ def get_id_image_mapping(block_info, alpha_pixel_blend_to=(20, 20, 35)):
                     img = img.crop(box)
 
                 img = img.resize((8, 8), Image.BILINEAR)
-
-                composited = Image.alpha_composite(bg, img)
-                id_color_mapping[block_id] = composited.convert("RGB")
+                id_color_mapping[block_id] = img
 
         except Exception as e:
             print(f"failed to get {block_name}")

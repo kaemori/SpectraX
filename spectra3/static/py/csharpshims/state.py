@@ -70,23 +70,26 @@ class WorldState:
         cls,
         *,
         biome_depth,
-        width,
-        height,
-        chunk_width,
-        chunk_height,
-        run_settings,
-        random_state,
+        width=None,
+        height=None,
+        chunk_width=16,
+        chunk_height=16,
+        run_settings=None,
+        random_state=None,
         world_blocks=None,
+        world_entities=[],
         force_merc_run=False,
         _consolelog=print,
     ):
+        if width is None and height is None and world_blocks is not None:
+            width, height = world_blocks.shape
         if width <= 0 or height <= 0:
             raise ValueError("world dimensions must be positive")
         if not 0 <= biome_depth <= 10:
             raise ValueError("biome depth must be between 0 and 10")
-        if run_settings is None:
+        if run_settings is None and world_blocks is None:
             raise ValueError("run settings are required")
-        if random_state is None:
+        if random_state is None and world_blocks is None:
             raise ValueError("random state is required")
         blocks = (
             np.zeros((width, height), dtype=np.uint16)
@@ -105,7 +108,7 @@ class WorldState:
             raise ValueError("world block IDs must fit in an unsigned 16-bit value")
         if blocks.dtype != np.dtype(np.uint16):
             blocks = blocks.astype(np.uint16)
-        if biome_depth == 0:
+        if biome_depth == 0 and world_blocks is None:
             for _ in range(412):
                 random_state[:], _ = xs_value(random_state)
         return cls(
@@ -117,6 +120,7 @@ class WorldState:
             run_settings=run_settings,
             random_state=random_state,
             world_blocks=blocks,
+            world_entities=world_entities,
             force_merc_run=force_merc_run,
             _consolelog=_consolelog,
         )

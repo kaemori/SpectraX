@@ -1,5 +1,6 @@
 import asyncio
 import json
+import math
 import time
 from collections import OrderedDict
 from pathlib import Path
@@ -89,6 +90,13 @@ ASSET_ROOT = Path("/home/pyodide/terrain-assets")
 if not ASSET_ROOT.exists():
     ASSET_ROOT = Path(__file__).resolve().parents[1] / "terrain-assets"
 
+BILINEAR = "bilinear"
+NEAREST_NEIGHBOUR = "nearest neighbour"
+ZOOM_STEP_FACTOR = 1.25
+MIN_ZOOM = 1 / 64
+MIN_INTERACTIVE_ZOOM = 1 / 8
+MAX_ZOOM = TILE_SIZE * 8
+
 
 class TerrainRenderer:
     def __init__(self, window_size=(400, 300), consolelog=print):
@@ -107,6 +115,7 @@ class TerrainRenderer:
         self.blocks = None
         self.entities = []
         self.debug_crosses = []
+        self._zoom_steps = 0
         self.zoom = 1.0
         self.offset_x = 0.0
         self.offset_y = 0.0
@@ -122,7 +131,9 @@ class TerrainRenderer:
         self._search_last_target = None
         self.highlight_all = False
         self.running = True
-        self.blockinfo, self.tile_atlas, self.color_lut = self._load_assets()
+        self.blockinfo, self.tile_atlas, self.color_lut, self.alpha_atlas = (
+            self._load_assets()
+        )
         self.liquid_atlas = self._load_liquid_images()
         self.background_atlas = self._load_background_tiles()
         self.liquid_colors = {
@@ -139,16 +150,66 @@ class TerrainRenderer:
         self._terrain_state = None
         self._terrain_offset = (0.0, 0.0)
 
+        self._downscale_steps = 0
+        self.downscale = 1
+        self.upscale_algorithm = BILINEAR
+        self._apply_downscale()
+        self._dirty_flag = False
+
         self.last_fps = 0.0
+
+    def _set_zoom_steps(self, steps):
+        min_steps = math.ceil(math.log(MIN_ZOOM, ZOOM_STEP_FACTOR))
+        max_steps = math.floor(math.log(MAX_ZOOM, ZOOM_STEP_FACTOR))
+        self._zoom_steps = min(max(steps, min_steps), max_steps)
+        self.zoom = ZOOM_STEP_FACTOR**self._zoom_steps
+
+    def _set_zoom(self, zoom, min_zoom=MIN_ZOOM):
+        zoom = min(max(zoom, min_zoom), MAX_ZOOM)
+        steps = round(math.log(zoom, ZOOM_STEP_FACTOR))
+        self._set_zoom_steps(steps)
 
     def _warn_once(self, key, message):
         if key not in self._warned:
             self._warned.add(key)
             self.consolelog(message)
 
+    def _apply_downscale(self):
+        self._set_zoom_steps(self._zoom_steps)
+        window_size = pygame.display.get_window_size()
+        render_size = (
+            max(round(window_size[0] / self.downscale), 1),
+            max(round(window_size[1] / self.downscale), 1),
+        )
+        old_size = self._viewport_size if self.drag_start is not None else None
+        self._viewport_size = render_size
+        self.doublebuffer = pygame.Surface((render_size[0] + 2, render_size[1] + 2))
+        self._presentation_margin = (
+            max(round(window_size[0] / render_size[0]), 1),
+            max(round(window_size[1] / render_size[1]), 1),
+        )
+        presentation_size = (
+            window_size[0] + 2 * self._presentation_margin[0],
+            window_size[1] + 2 * self._presentation_margin[1],
+        )
+        self._presentation_surface = pygame.Surface(presentation_size)
+        if old_size is not None:
+            start, *rest = self.drag_start
+            self.drag_start = (
+                [
+                    start[0] * render_size[0] / old_size[0],
+                    start[1] * render_size[1] / old_size[1],
+                ],
+                *rest,
+            )
+
+    def _adjusted_zoom(self):
+        return self.zoom / self.downscale
+
     def _load_assets(self):
         blockinfo = dict(BLOCK_ID_TO_BLOCK)
         atlas = np.zeros((43, TILE_SIZE, TILE_SIZE, 3), dtype=np.uint8)
+        alpha_atlas = np.full((43, TILE_SIZE, TILE_SIZE), 255, dtype=np.uint8)
 
         for block_id, name in BLOCK_ID_TO_BLOCK.items():
             if block_id == 0:
@@ -166,13 +227,16 @@ class TerrainRenderer:
             image = pygame.image.load(str(image_path)).convert_alpha()
             image = self._tile_crop(image)
             image = pygame.transform.smoothscale(image, (TILE_SIZE, TILE_SIZE))
+
+            alpha_atlas[block_id] = pygame.surfarray.array_alpha(image)
+
             tile = pygame.Surface((TILE_SIZE, TILE_SIZE), pygame.SRCALPHA)
             tile.fill((*BACKGROUND, 255))
             tile.blit(image, (0, 0))
             atlas[block_id] = pygame.surfarray.array3d(tile)
 
         colors = np.mean(atlas, axis=(1, 2)).astype(np.uint8)
-        return blockinfo, atlas, colors
+        return blockinfo, atlas, colors, alpha_atlas
 
     def _load_liquid_images(self):
         liquid_atlas = {}
@@ -269,6 +333,7 @@ class TerrainRenderer:
         self.search_text = ""
         self.update_world(world)
         self.fit_to_window()
+        self._dirty_flag = True
 
     def update_world(self, world):
         self.world = world
@@ -288,14 +353,18 @@ class TerrainRenderer:
     def fit_to_window(self, _reset_zoom=True):
         if self.blocks is None:
             return
-        screen_width, screen_height = self.screen.get_size()
+        screen_width, screen_height = self._viewport_size
         world_width, world_height = self.blocks.shape
         if _reset_zoom:
-            self.zoom = max(
-                min(screen_width / world_width, screen_height / world_height), 1 / 64
+            self._set_zoom(
+                max(
+                    min(screen_width / world_width, screen_height / world_height),
+                    MIN_ZOOM,
+                )
+                * self.downscale
             )
-        self.offset_x = (world_width - screen_width / self.zoom) / 2
-        self.offset_y = (world_height - screen_height / self.zoom) / 2
+        self.offset_x = (world_width - screen_width / self._adjusted_zoom()) / 2
+        self.offset_y = (world_height - screen_height / self._adjusted_zoom()) / 2
 
     def handle_event(self, event):
         if event.type == pygame.QUIT:
@@ -304,29 +373,43 @@ class TerrainRenderer:
         if not self.allow_interact:
             return
 
-        elif event.type == pygame.KEYDOWN:
+        scale_x = self._viewport_size[0] / self.screen.get_width()
+        scale_y = self._viewport_size[1] / self.screen.get_height()
+        adjusted_pos = getattr(event, "pos", (0, 0))
+        adjusted_pos = [adjusted_pos[0] * scale_x, adjusted_pos[1] * scale_y]
+
+        old_dirty = self._dirty_flag
+        self._dirty_flag = True
+        if event.type == pygame.KEYDOWN:
             self._handle_key(event)
         elif event.type == pygame.MOUSEBUTTONDOWN:
-            self.cursor_position = event.pos
+            self.cursor_position = adjusted_pos
             if event.button == 1:
-                self.drag_start = (event.pos, self.offset_x, self.offset_y)
+                self.drag_start = (adjusted_pos, self.offset_x, self.offset_y)
             elif event.button == 4:
-                self.zoom_at(event.pos, 1.25)
+                self.zoom_at(adjusted_pos, 1.25)
             elif event.button == 5:
-                self.zoom_at(event.pos, 1 / 1.25)
+                self.zoom_at(adjusted_pos, 1 / 1.25)
         elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
             self.drag_start = None
         elif event.type == pygame.MOUSEMOTION:
-            self.cursor_position = event.pos
+            self.cursor_position = adjusted_pos
             if self.drag_start is not None:
                 start, start_x, start_y = self.drag_start
-                self.offset_x = start_x - (event.pos[0] - start[0]) / self.zoom
-                self.offset_y = start_y + (event.pos[1] - start[1]) / self.zoom
+                self.offset_x = (
+                    start_x - (adjusted_pos[0] - start[0]) / self._adjusted_zoom()
+                )
+                self.offset_y = (
+                    start_y + (adjusted_pos[1] - start[1]) / self._adjusted_zoom()
+                )
             self._update_cursor_block()
         elif event.type == pygame.MOUSEWHEEL:
             position = getattr(event, "pos", None) or pygame.mouse.get_pos()
+            position = (position[0] * scale_x, position[1] * scale_y)
             self.cursor_position = position
             self.zoom_at(position, 1.25**event.y)
+        else:
+            self._dirty_flag = old_dirty or False
 
     def _handle_key(self, event):
         if event.key == pygame.K_r:
@@ -339,6 +422,20 @@ class TerrainRenderer:
             self._entities_below = not self._entities_below
         elif event.key == pygame.K_t:
             self._show_ui = not self._show_ui
+        elif event.key == pygame.K_LEFTBRACKET:
+            self._downscale_steps = max(self._downscale_steps - 1, 0)
+            self.downscale = round(1.0 + self._downscale_steps * 0.1, 2)
+            self._apply_downscale()
+        elif event.key == pygame.K_RIGHTBRACKET:
+            self._downscale_steps = min(self._downscale_steps + 1, 40)
+            self.downscale = round(1.0 + self._downscale_steps * 0.1, 2)
+            self._apply_downscale()
+        elif event.key == pygame.K_EQUALS:
+            self.upscale_algorithm = (
+                BILINEAR
+                if self.upscale_algorithm is NEAREST_NEIGHBOUR
+                else NEAREST_NEIGHBOUR
+            )
         elif event.key == pygame.K_f:
             self.search_mode = not self.search_mode
             self.search_text = ""
@@ -360,44 +457,90 @@ class TerrainRenderer:
                 self._search_last_cursor = None
 
     def zoom_at(self, position, factor):
-        screen_height = self.screen.get_height()
+        screen_height = self._viewport_size[1]
         mouse_x, mouse_y = position
-        world_x = self.offset_x + mouse_x / self.zoom
-        world_y = self.offset_y + (screen_height - mouse_y) / self.zoom
-        self.zoom = min(max(self.zoom * factor, 1 / 8), TILE_SIZE * 8)
-        self.offset_x = world_x - mouse_x / self.zoom
-        self.offset_y = world_y - (screen_height - mouse_y) / self.zoom
+        world_x = self.offset_x + mouse_x / self._adjusted_zoom()
+        world_y = self.offset_y + (screen_height - mouse_y) / self._adjusted_zoom()
+        self._set_zoom(
+            self.zoom * factor,
+            min_zoom=MIN_INTERACTIVE_ZOOM,
+        )
+        self.offset_x = world_x - mouse_x / self._adjusted_zoom()
+        self.offset_y = world_y - (screen_height - mouse_y) / self._adjusted_zoom()
 
     def _update_cursor_block(self):
         if self.cursor_position is None or self.blocks is None:
             self.cursor_block = None
             return
-        screen_height = self.screen.get_height()
+        screen_height = self._viewport_size[1]
         mouse_x, mouse_y = self.cursor_position
-        x = int(self.offset_x + mouse_x / self.zoom)
-        y = int(self.offset_y + (screen_height - 1 - mouse_y) / self.zoom)
+        x = int(self.offset_x + mouse_x / self._adjusted_zoom())
+        y = int(self.offset_y + (screen_height - 1 - mouse_y) / self._adjusted_zoom())
         width, height = self.blocks.shape
         self.cursor_block = (x, y) if 0 <= x < width and 0 <= y < height else None
 
     def render(self):
-        self.screen.fill(BACKGROUND)
+        camera_offset_x, camera_offset_y = self.offset_x, self.offset_y
+        shift_x = shift_y = 0
+        if self.blocks is not None:
+            self._update_cursor_block()
+            adjusted_zoom = self._adjusted_zoom()
+            render_offset_x = round(camera_offset_x * adjusted_zoom) / adjusted_zoom
+            render_offset_y = round(camera_offset_y * adjusted_zoom) / adjusted_zoom
+            scale_x = self.screen.get_width() / self._viewport_size[0]
+            scale_y = self.screen.get_height() / self._viewport_size[1]
+            shift_x = round(
+                (render_offset_x - camera_offset_x) * adjusted_zoom * scale_x
+            )
+            shift_y = round(
+                (camera_offset_y - render_offset_y) * adjusted_zoom * scale_y
+            )
+            self.offset_x = render_offset_x - 1 / adjusted_zoom
+            self.offset_y = render_offset_y - 1 / adjusted_zoom
+
+        self.doublebuffer.fill(BACKGROUND)
         if self.blocks is None:
+            self.screen.fill(BACKGROUND)
             self._draw_status("Generate a world to view terrain")
             self._draw_fps()
             pygame.display.flip()
             return
 
-        screen_width, screen_height = self.screen.get_size()
+        screen_width, screen_height = self.doublebuffer.get_size()
         self._draw_layer_background(screen_width, screen_height)
         self._update_terrain_surface(screen_width, screen_height)
 
         if self._entities_below:
             self._draw_entities(screen_width, screen_height)
-        self.screen.blit(self._terrain_surface, (0, 0))
+        self.doublebuffer.blit(self._terrain_surface, (0, 0))
         if not self._entities_below:
             self._draw_entities(screen_width, screen_height)
         self._draw_debug_crosses(screen_width, screen_height)
         self._draw_search(screen_width, screen_height)
+
+        if self.upscale_algorithm == BILINEAR:
+            pygame.transform.scale(
+                self.doublebuffer,
+                self._presentation_surface.get_size(),
+                dest_surface=self._presentation_surface,
+            )
+        elif self.upscale_algorithm == NEAREST_NEIGHBOUR:
+            pygame.transform.smoothscale(
+                self.doublebuffer,
+                self._presentation_surface.get_size(),
+                dest_surface=self._presentation_surface,
+            )
+        else:
+            raise ValueError("unknown upscale identifier passed")
+        self.offset_x, self.offset_y = camera_offset_x, camera_offset_y
+        self.screen.fill(BACKGROUND)
+        self.screen.blit(
+            self._presentation_surface,
+            (
+                -self._presentation_margin[0] + shift_x,
+                -self._presentation_margin[1] + shift_y,
+            ),
+        )
         if self._show_ui:
             self._draw_entity_status()
             self._draw_status(self._status_text())
@@ -412,8 +555,10 @@ class TerrainRenderer:
         world_width, world_height = self.blocks.shape
         cols = np.arange(screen_width)
         rows = np.arange(screen_height)
-        world_x_float = self.offset_x + cols / self.zoom
-        world_y_float = self.offset_y + (screen_height - 1 - rows) / self.zoom
+        world_x_float = self.offset_x + cols / self._adjusted_zoom()
+        world_y_float = (
+            self.offset_y + (screen_height - 1 - rows) / self._adjusted_zoom()
+        )
 
         in_x = np.flatnonzero((world_x_float >= 0) & (world_x_float < world_width))
         in_y = np.flatnonzero((world_y_float >= 0) & (world_y_float < world_height))
@@ -422,10 +567,14 @@ class TerrainRenderer:
         c0, c1 = in_x[0], in_x[-1] + 1
         r0, r1 = in_y[0], in_y[-1] + 1
 
-        detail_mode = self._force_draw_detail or self.zoom >= DETAIL_THRESHOLD
+        detail_mode = (
+            self._force_draw_detail or self._adjusted_zoom() >= DETAIL_THRESHOLD
+        )
         if not detail_mode:
             color = tile.mean(axis=(0, 1)).astype(np.uint8)
-            self.screen.fill(tuple(int(c) for c in color), (c0, r0, c1 - c0, r1 - r0))
+            self.doublebuffer.fill(
+                tuple(int(c) for c in color), (c0, r0, c1 - c0, r1 - r0)
+            )
             return
 
         fx = world_x_float[c0:c1]
@@ -442,12 +591,20 @@ class TerrainRenderer:
         )
         pixels = tile[tile_x[:, None], tile_y[None, :]]
 
-        sub = self.screen.subsurface((c0, r0, c1 - c0, r1 - r0))
+        sub = self.doublebuffer.subsurface((c0, r0, c1 - c0, r1 - r0))
         pygame.surfarray.blit_array(sub, pixels)
 
     def _update_terrain_surface(self, screen_width, screen_height):
-        detail_mode = self._force_draw_detail or self.zoom >= DETAIL_THRESHOLD
-        state = (self.zoom, screen_width, screen_height, id(self.blocks), detail_mode)
+        detail_mode = (
+            self._force_draw_detail or self._adjusted_zoom() >= DETAIL_THRESHOLD
+        )
+        state = (
+            self._adjusted_zoom(),
+            screen_width,
+            screen_height,
+            id(self.blocks),
+            detail_mode,
+        )
 
         if self._terrain_surface is None or state != self._terrain_state:
             self._terrain_surface = self._render_terrain_rect(
@@ -458,8 +615,8 @@ class TerrainRenderer:
             return
 
         old_offset_x, old_offset_y = self._terrain_offset
-        dx = round((old_offset_x - self.offset_x) * self.zoom)
-        dy = round((self.offset_y - old_offset_y) * self.zoom)
+        dx = round((old_offset_x - self.offset_x) * self._adjusted_zoom())
+        dy = round((self.offset_y - old_offset_y) * self._adjusted_zoom())
         if dx == 0 and dy == 0:
             return
         if abs(dx) >= screen_width or abs(dy) >= screen_height:
@@ -485,8 +642,8 @@ class TerrainRenderer:
             )
 
         self._terrain_offset = (
-            old_offset_x - dx / self.zoom,
-            old_offset_y + dy / self.zoom,
+            old_offset_x - dx / self._adjusted_zoom(),
+            old_offset_y + dy / self._adjusted_zoom(),
         )
 
     def _compute_terrain_block(
@@ -495,8 +652,10 @@ class TerrainRenderer:
         world_width, world_height = self.blocks.shape
         cols = np.arange(col_start, col_end)
         rows = np.arange(row_start, row_end)
-        world_x_float = self.offset_x + cols / self.zoom
-        world_y_float = self.offset_y + (screen_height - 1 - rows) / self.zoom
+        world_x_float = self.offset_x + cols / self._adjusted_zoom()
+        world_y_float = (
+            self.offset_y + (screen_height - 1 - rows) / self._adjusted_zoom()
+        )
         world_x = np.floor(world_x_float).astype(np.intp)
         world_y = np.floor(world_y_float).astype(np.intp)
         visible_x = (world_x >= 0) & (world_x < world_width)
@@ -505,7 +664,9 @@ class TerrainRenderer:
         np.clip(world_y, 0, world_height - 1, out=world_y)
         ids = self.blocks[world_x[:, None], world_y[None, :]]
 
-        detail_mode = self._force_draw_detail or self.zoom >= DETAIL_THRESHOLD
+        detail_mode = (
+            self._force_draw_detail or self._adjusted_zoom() >= DETAIL_THRESHOLD
+        )
         if detail_mode:
             frac_x = world_x_float - np.floor(world_x_float)
             frac_y = world_y_float - np.floor(world_y_float)
@@ -517,8 +678,10 @@ class TerrainRenderer:
             )
             block_ids = np.minimum(ids, len(self.tile_atlas) - 1)
             pixels = self.tile_atlas[block_ids, tile_x[:, None], tile_y[None, :]].copy()
+            tex_alpha = self.alpha_atlas[block_ids, tile_x[:, None], tile_y[None, :]]
         else:
             pixels = self.color_lut[np.minimum(ids, len(self.color_lut) - 1)].copy()
+            tex_alpha = 255
 
         has_fluid = bool(np.any(ids >= 43))
         if has_fluid:
@@ -539,11 +702,8 @@ class TerrainRenderer:
                         pixels[ids == liquid_id] = color
 
         visible = visible_x[:, None] & visible_y[None, :]
-        alpha = np.where(
-            (ids >= 43) & visible,
-            FLUID_ALPHA,
-            ((ids != 0) & visible).astype(np.uint8) * 255,
-        ).astype(np.uint8)
+        alpha = np.where(ids >= 43, FLUID_ALPHA, tex_alpha).astype(np.uint16)
+        alpha = np.where((ids == 0) | ~visible, 0, alpha).astype(np.uint8)
         return pixels, alpha
 
     def _render_terrain_rect(self, screen_width, screen_height):
@@ -668,15 +828,19 @@ class TerrainRenderer:
 
     def _draw_entities(self, screen_width, screen_height):
         self.hovered_entity = None
-        scale = self.zoom / TILE_SIZE
+        scale = self._adjusted_zoom() / TILE_SIZE
         ww, wh = self.blocks.shape
         half_w, half_h = ww / 2 + 1, wh / 2 + 1
 
         margin = 8
         visible_left = self.offset_x - half_w - margin
-        visible_right = self.offset_x + screen_width / self.zoom - half_w + margin
+        visible_right = (
+            self.offset_x + screen_width / self._adjusted_zoom() - half_w + margin
+        )
         visible_bottom = self.offset_y - half_h - margin
-        visible_top = self.offset_y + screen_height / self.zoom - half_h + margin
+        visible_top = (
+            self.offset_y + screen_height / self._adjusted_zoom() - half_h + margin
+        )
 
         visible = []
         for entity in self.entities:
@@ -745,19 +909,19 @@ class TerrainRenderer:
                 if len(self.icon_cache) >= ICON_CACHE_LIMIT:
                     self.icon_cache.popitem(last=False)
                 self.icon_cache[cache_key] = sprite
-            x = round((world_x - self.offset_x) * self.zoom)
-            y = round(screen_height - (world_y - self.offset_y) * self.zoom)
+            x = round((world_x - self.offset_x) * self._adjusted_zoom())
+            y = round(screen_height - (world_y - self.offset_y) * self._adjusted_zoom())
             if (
                 -sprite.get_width() <= x <= screen_width
                 and -sprite.get_height() <= y <= screen_height
             ):
                 rect = sprite.get_rect(center=(x, y))
-                self.screen.blit(sprite, rect)
+                self.doublebuffer.blit(sprite, rect)
                 if self.cursor_position is not None and rect.collidepoint(
-                    self.cursor_position
+                    (self.cursor_position[0] + 1, self.cursor_position[1] + 1)
                 ):
-                    local_x = self.cursor_position[0] - rect.left
-                    local_y = self.cursor_position[1] - rect.top
+                    local_x = self.cursor_position[0] + 1 - rect.left
+                    local_y = self.cursor_position[1] + 1 - rect.top
                     if sprite.get_at((local_x, local_y))[3] > 0:
                         self.hovered_entity = {
                             "name": name,
@@ -828,23 +992,32 @@ class TerrainRenderer:
             self.screen.blit(label, (bounds.left, bounds.top + index * line_height))
 
     def _draw_debug_crosses(self, screen_width, screen_height):
-        arm = max(4, round(self.zoom * 2))
-        line_width = max(1, round(self.zoom / 3))
+        arm = max(4, round(self._adjusted_zoom() * 2))
+        line_width = max(1, round(self._adjusted_zoom() / 3))
         for cross in self.debug_crosses:
             if isinstance(cross, dict):
                 cross = cross.get("position", (cross.get("x", 0), cross.get("y", 0)))
             if len(cross) < 2:
                 continue
-            x = round((float(cross[0]) + 0.5 - self.offset_x) * self.zoom)
+            x = round((float(cross[0]) + 0.5 - self.offset_x) * self._adjusted_zoom())
             y = round(
-                screen_height - (float(cross[1]) + 0.5 - self.offset_y) * self.zoom
+                screen_height
+                - (float(cross[1]) + 0.5 - self.offset_y) * self._adjusted_zoom()
             )
             if -arm <= x <= screen_width + arm and -arm <= y <= screen_height + arm:
                 pygame.draw.line(
-                    self.screen, (255, 51, 51), (x - arm, y), (x + arm, y), line_width
+                    self.doublebuffer,
+                    (255, 51, 51),
+                    (x - arm, y),
+                    (x + arm, y),
+                    line_width,
                 )
                 pygame.draw.line(
-                    self.screen, (255, 51, 51), (x, y - arm), (x, y + arm), line_width
+                    self.doublebuffer,
+                    (255, 51, 51),
+                    (x, y - arm),
+                    (x, y + arm),
+                    line_width,
                 )
 
     def _search_target(self):
@@ -873,26 +1046,40 @@ class TerrainRenderer:
         if not self.search_mode or not self.search_text:
             return
         if self.highlight_all:
-            radius = max(2, round(self.zoom / 2))
+            radius = max(2, round(self._adjusted_zoom() / 2))
             for block_x, block_y in self.search_positions:
-                x = round((int(block_x) + 0.5 - self.offset_x) * self.zoom)
+                x = round((int(block_x) + 0.5 - self.offset_x) * self._adjusted_zoom())
                 y = round(
-                    screen_height - (int(block_y) + 0.5 - self.offset_y) * self.zoom
+                    screen_height
+                    - (int(block_y) + 0.5 - self.offset_y) * self._adjusted_zoom()
                 )
                 if (
                     -radius <= x <= screen_width + radius
                     and -radius <= y <= screen_height + radius
                 ):
-                    pygame.draw.circle(self.screen, (153, 153, 51), (x, y), radius, 1)
+                    pygame.draw.circle(
+                        self.doublebuffer, (153, 153, 51), (x, y), radius, 1
+                    )
         target = self._search_target()
         if target is not None and self.cursor_position is not None:
-            x = round((target[0] + 0.5 - self.offset_x) * self.zoom)
-            y = round(screen_height - (target[1] + 0.5 - self.offset_y) * self.zoom)
+            x = round((target[0] + 0.5 - self.offset_x) * self._adjusted_zoom())
+            y = round(
+                screen_height
+                - (target[1] + 0.5 - self.offset_y) * self._adjusted_zoom()
+            )
             pygame.draw.line(
-                self.screen, (255, 255, 51), self.cursor_position, (x, y), 2
+                self.doublebuffer,
+                (255, 255, 51),
+                (self.cursor_position[0] + 1, self.cursor_position[1] + 1),
+                (x, y),
+                2,
             )
             pygame.draw.circle(
-                self.screen, (255, 255, 51), (x, y), max(4, round(self.zoom / 2)), 2
+                self.doublebuffer,
+                (255, 255, 51),
+                (x, y),
+                max(4, round(self._adjusted_zoom() / 2)),
+                2,
             )
 
     def _status_text(self):
@@ -901,19 +1088,19 @@ class TerrainRenderer:
             if self._force_draw_detail
             else (
                 "detail"
-                if self._force_draw_detail or self.zoom >= DETAIL_THRESHOLD
+                if self._force_draw_detail or self._adjusted_zoom() >= DETAIL_THRESHOLD
                 else "overview"
             )
         )
         if self.cursor_block is None:
-            text = f"zoom={self.zoom:.2f}px/block  mode={mode}"
+            text = f"zoom={self._adjusted_zoom():.2f}px/block  mode={mode}"
         else:
             x, y = self.cursor_block
             block_id = int(self.blocks[x, y])
             tile_name = self.blockinfo.get(block_id, f"unknown({block_id})")
             if block_id >= 43:
                 tile_name = FLUID_IDS_TO_IMAGE[block_id].split(".")[0]
-            text = f"zoom={self.zoom:.2f}px/block  pos=({x},{y})  tile={tile_name} ({block_id})  mode={mode}"
+            text = f"zoom={self._adjusted_zoom():.2f}px/block  pos=({x},{y})  tile={tile_name} ({block_id})  mode={mode}"
         if self.search_mode:
             text += f"  |  F search id: {self.search_text or '__'}  G highlight"
             if self.search_text:
@@ -940,6 +1127,8 @@ class TerrainRenderer:
 
     def _draw_fps(self):
         text = f"{self.last_fps:.0f} FPS"
+        if self.downscale != 1:
+            text += f" (DOWNSCALED {self.downscale}x, {self.upscale_algorithm})"
         label = self.font.render(text, True, (235, 235, 240))
         bounds = label.get_rect(topright=(self.screen.get_width() - 8, 8))
         pygame.draw.rect(self.screen, STATUS_BACKGROUND, bounds.inflate(12, 8))
@@ -950,7 +1139,13 @@ class TerrainRenderer:
         while self.running:
             for event in pygame.event.get():
                 self.handle_event(event)
-            self.render()
+            if self._dirty_flag:
+                self.consolelog("dirty! " + str(time.time()))
+                self.render()
+                self._dirty_flag = False
+            else:
+                self._draw_fps()
+                pygame.display.flip()
 
             now = time.perf_counter()
             dt = now - last_time
@@ -958,5 +1153,5 @@ class TerrainRenderer:
             if dt > 0:
                 self.last_fps = 1.0 / dt
 
-            await asyncio.sleep(1 / 30)
+            await asyncio.sleep(1 / 60)
         pygame.quit()

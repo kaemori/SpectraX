@@ -504,6 +504,9 @@ nya*
 *CasU-Decompiled*
 .vscode
 
+**/source/**
+!**/source/readme.md
+
 # no .cs files except for those in unity_hook
 *.cs
 !*/unity_hook/**/*.cs
